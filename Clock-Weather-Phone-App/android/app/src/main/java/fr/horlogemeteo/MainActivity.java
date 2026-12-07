@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
     private static final String START_URL = "https://" + HOST + "/www/index.html";
     private static final int REQ_PERMISSIONS = 1;
     private static final int REQ_CALENDAR = 2;
+    private static final int REQ_BLUETOOTH = 3;
 
     private WebView web;
     private BroadcastReceiver batteryReceiver;
@@ -58,6 +59,7 @@ public class MainActivity extends Activity {
     private String pendingGeoOrigin;
     private boolean permissionRequestRunning;
     private int volumeBeforeRing = -1;
+    private final BleSensors sensors = new BleSensors();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -232,6 +234,9 @@ public class MainActivity extends Activity {
             missing.add(Manifest.permission.ACCESS_COARSE_LOCATION);
         }
         if (!hasCalendar()) missing.add(Manifest.permission.READ_CALENDAR);
+        if (!hasBluetoothScan()) {
+            missing.add(Build.VERSION.SDK_INT >= 31 ? Manifest.permission.BLUETOOTH_SCAN : Manifest.permission.ACCESS_FINE_LOCATION);
+        }
         if (missing.isEmpty()) return;
         permissionRequestRunning = true;
         requestPermissions(missing.toArray(new String[0]), REQ_PERMISSIONS);
@@ -240,6 +245,11 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == REQ_BLUETOOTH) {
+            web.evaluateJavascript("window.onNativeSensorPermission && window.onNativeSensorPermission("
+                    + hasBluetoothScan() + ")", null);
+            return;
+        }
         if (code == REQ_CALENDAR) {
             web.evaluateJavascript("window.onNativeCalendarPermission && window.onNativeCalendarPermission("
                     + hasCalendar() + ")", null);
@@ -249,6 +259,14 @@ public class MainActivity extends Activity {
         answerGeolocation();
         web.evaluateJavascript("window.onNativeCalendarPermission && window.onNativeCalendarPermission("
                 + hasCalendar() + ")", null);
+        web.evaluateJavascript("window.onNativeSensorPermission && window.onNativeSensorPermission("
+                + hasBluetoothScan() + ")", null);
+    }
+
+    /** Bluetooth LE scan permission: "Nearby devices" on Android 12+, precise location before. */
+    private boolean hasBluetoothScan() {
+        String p = Build.VERSION.SDK_INT >= 31 ? Manifest.permission.BLUETOOTH_SCAN : Manifest.permission.ACCESS_FINE_LOCATION;
+        return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED;
     }
 
     private boolean hasCalendar() {
@@ -436,6 +454,37 @@ public class MainActivity extends Activity {
                 i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
             }
             startActivity(i);
+        }
+
+        // ---- SwitchBot thermo-hygrometers (Bluetooth LE)
+
+        @JavascriptInterface
+        public boolean hasSensorPermission() {
+            return hasBluetoothScan();
+        }
+
+        @JavascriptInterface
+        public void requestSensorPermission() {
+            String p = Build.VERSION.SDK_INT >= 31 ? Manifest.permission.BLUETOOTH_SCAN : Manifest.permission.ACCESS_FINE_LOCATION;
+            runOnUiThread(() -> requestPermissions(new String[]{p}, REQ_BLUETOOTH));
+        }
+
+        @JavascriptInterface
+        public boolean isBluetoothOn() {
+            return sensors.isBluetoothOn(MainActivity.this);
+        }
+
+        /** Listens for `durationMs`, then calls window.onNativeSensors(result). */
+        @JavascriptInterface
+        public void scanSensors(int durationMs) {
+            if (!hasBluetoothScan()) {
+                runOnUiThread(() -> web.evaluateJavascript(
+                        "window.onNativeSensors && window.onNativeSensors({\"error\":\"permission\"})", null));
+                return;
+            }
+            long ms = Math.max(1000, Math.min(durationMs, 15000));
+            runOnUiThread(() -> sensors.scan(MainActivity.this, ms, json ->
+                    web.evaluateJavascript("window.onNativeSensors && window.onNativeSensors(" + json + ")", null)));
         }
 
         // ---- calendar (Google Agenda synced on the phone)
