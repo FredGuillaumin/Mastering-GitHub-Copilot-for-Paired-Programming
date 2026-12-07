@@ -22,6 +22,8 @@ const state = {
   clockStyle: store.get('clockStyle', 'analog'), // 'analog' | 'digital'
   color: store.get('color', '#a0a0a0'),          // text color
   secondHand: store.get('secondHand', true),     // red second hand on the analog dial
+  // Android app: SwitchBot thermometers read over Bluetooth; sensors[id] = {name, show}
+  thermo: Object.assign({ on: true, sensors: {} }, store.get('thermo', {})),
   showAgenda: store.get('showAgenda', true),     // Android app: next events under the weather
   colorIcons: store.get('colorIcons', true),     // weather symbol in natural colors
   onlyCharging: store.get('onlyCharging', true),  // release the screen when unplugged
@@ -655,6 +657,145 @@ function stopPreview() {
   if (!$('#settings').hidden) renderAlarmList();
 }
 
+/* ================= SwitchBot thermometers (Android app) ================= */
+// Readings are taken from what the sensors broadcast over Bluetooth: a short listening window
+// every minute while the app is on screen (no pairing, no SwitchBot account).
+const SENSOR_SCAN_MS = 6000;
+const SENSOR_STALE_MS = 15 * 60 * 1000;  // older readings are shown dimmed...
+const SENSOR_MAX_AGE_MS = 60 * 60 * 1000; // ...and hidden after an hour
+const SENSOR_MAX_SHOWN = 2;               // shown by default when found
+const sensorReadings = {};                // id -> {model, temperature, humidity, battery, rssi, at}
+let sensorScanning = false;
+let sensorError = '';
+let settingsScanTimer = null;
+
+function sensorsSupported() {
+  return !!(NATIVE && NATIVE.scanSensors && NATIVE.hasSensorPermission);
+}
+
+function sensorsUsable() {
+  return sensorsSupported() && state.thermo.on && NATIVE.hasSensorPermission();
+}
+
+function scanSensors() {
+  if (!sensorsUsable() || sensorScanning || document.visibilityState !== 'visible') return;
+  sensorScanning = true;
+  NATIVE.scanSensors(SENSOR_SCAN_MS);
+  setTimeout(() => { sensorScanning = false; }, SENSOR_SCAN_MS + 5000); // in case no answer comes back
+}
+
+// Called by the Android app at the end of each listening window.
+function onNativeSensors(result) {
+  sensorScanning = false;
+  sensorError = (result && result.error) || '';
+  const now = Date.now();
+  let added = false;
+  for (const s of (result && result.sensors) || []) {
+    sensorReadings[s.id] = { ...s, at: now };
+    if (!state.thermo.sensors[s.id]) {
+      const shown = Object.values(state.thermo.sensors).filter((x) => x.show).length;
+      state.thermo.sensors[s.id] = { name: /Outdoor/.test(s.model) ? 'Dehors' : 'Intérieur', show: shown < SENSOR_MAX_SHOWN };
+      added = true;
+    }
+  }
+  if (added) store.set('thermo', state.thermo);
+  renderSensors();
+  if (!$('#settings').hidden) renderSensorSettings();
+}
+
+function formatTemp(t) {
+  return `${t.toFixed(1).replace('.', ',')}°`;
+}
+
+function renderSensors() {
+  const el = $('#sensors');
+  if (!sensorsUsable()) { el.hidden = true; return; }
+  const now = Date.now();
+  const rows = Object.entries(state.thermo.sensors)
+    .filter(([id, s]) => s.show && sensorReadings[id] && now - sensorReadings[id].at < SENSOR_MAX_AGE_MS)
+    .map(([id, s]) => {
+      const r = sensorReadings[id];
+      const row = document.createElement('div');
+      row.className = 'sensor' + (now - r.at > SENSOR_STALE_MS ? ' stale' : '');
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = s.name;
+      const temp = document.createElement('span');
+      temp.textContent = formatTemp(r.temperature);
+      const hum = document.createElement('span');
+      hum.className = 'hum';
+      hum.textContent = ` · ${r.humidity} %${r.battery != null && r.battery <= 15 ? ' · pile faible' : ''}`;
+      row.append(name, temp, hum);
+      return row;
+    });
+  el.replaceChildren(...rows);
+  el.hidden = rows.length === 0;
+}
+
+function renderSensorSettings() {
+  const supported = sensorsSupported();
+  $('#thermo-on').closest('.row').hidden = !supported;
+  if (!supported) return;
+  const t = state.thermo;
+  $('#thermo-on').checked = t.on;
+  const known = Object.keys(t.sensors);
+  let status = '';
+  if (t.on) {
+    if (!NATIVE.hasSensorPermission()) status = 'Autorisez « Appareils à proximité » : Paramètres → Applis → Horloge Météo → Autorisations.';
+    else if (!NATIVE.isBluetoothOn()) status = 'Activez le Bluetooth du téléphone pour lire les thermomètres.';
+    else if (sensorError && sensorError !== 'bluetooth_off') status = `Erreur Bluetooth : ${sensorError}`;
+    else if (!known.length) status = sensorScanning ? 'Recherche des thermomètres SwitchBot…'
+      : 'Aucun thermomètre trouvé pour l\'instant : approchez-le du téléphone et vérifiez sa pile.';
+  }
+  $('#thermo-status').textContent = status;
+  const list = $('#thermo-list');
+  list.hidden = !t.on;
+  list.replaceChildren(...known.map((id) => {
+    const s = t.sensors[id];
+    const r = sensorReadings[id];
+    const box = document.createElement('div');
+    box.className = 'thermo-item';
+    const top = document.createElement('div');
+    top.className = 'top';
+    const show = document.createElement('input');
+    show.type = 'checkbox';
+    show.checked = s.show;
+    show.setAttribute('aria-label', 'Afficher');
+    show.addEventListener('change', () => { s.show = show.checked; store.set('thermo', t); renderSensors(); });
+    const name = document.createElement('input');
+    name.type = 'text';
+    name.value = s.name;
+    name.setAttribute('aria-label', 'Nom du thermomètre');
+    name.addEventListener('change', () => { s.name = name.value.trim() || 'Thermomètre'; store.set('thermo', t); renderSensors(); });
+    const del = document.createElement('button');
+    del.className = 'alarm-del';
+    del.textContent = '×';
+    del.setAttribute('aria-label', 'Oublier ce thermomètre');
+    del.addEventListener('click', () => { delete t.sensors[id]; store.set('thermo', t); renderSensors(); renderSensorSettings(); });
+    top.append(show, name, del);
+    const info = document.createElement('div');
+    info.className = 'info';
+    info.textContent = r
+      ? `${r.model} · ${formatTemp(r.temperature)} · ${r.humidity} %${r.battery != null ? ` · pile ${r.battery} %` : ''}`
+      : 'pas de signal récent';
+    box.append(top, info);
+    return box;
+  }));
+}
+
+// While the settings are open, listen more often to find new sensors quickly.
+function startSettingsScan() {
+  clearInterval(settingsScanTimer);
+  if (!sensorsSupported()) return;
+  scanSensors();
+  settingsScanTimer = setInterval(scanSensors, 15000);
+}
+
+function stopSettingsScan() {
+  clearInterval(settingsScanTimer);
+  settingsScanTimer = null;
+}
+
 /* ================= Agenda (Android app) ================= */
 // Next events of today and tomorrow, read from the calendars synced on the phone (Google Agenda).
 const AGENDA_MAX = 3;
@@ -927,6 +1068,8 @@ function openSettings() {
   renderAlarmList();
   renderLocation();
   renderAndroidSettings();
+  renderSensorSettings();
+  startSettingsScan();
   $('#app-version').textContent = NATIVE && NATIVE.getVersion
     ? `Horloge Météo ${NATIVE.getVersion()} · application Android`
     : 'Horloge Météo · version web';
@@ -958,6 +1101,7 @@ function renderAndroidSettings() {
 function closeSettings() {
   $('#settings').hidden = true;
   stopPreview();
+  stopSettingsScan();
   renderNextAlarm(new Date());
   sleepPeekUntil = Date.now() + SLEEP_PEEK_MS; // leave the clock visible a moment after the settings
   clearTimeout(sleepTimer);
@@ -1052,6 +1196,19 @@ function wireUi() {
       renderAndroidSettings();
       renderAgenda();
     });
+    $('#thermo-on').addEventListener('change', (e) => {
+      state.thermo.on = e.target.checked;
+      store.set('thermo', state.thermo);
+      if (state.thermo.on && sensorsSupported() && !NATIVE.hasSensorPermission()) NATIVE.requestSensorPermission();
+      renderSensorSettings();
+      renderSensors();
+      scanSensors();
+    });
+    window.onNativeSensors = onNativeSensors;
+    window.onNativeSensorPermission = () => {
+      if (!$('#settings').hidden) renderSensorSettings();
+      scanSensors();
+    };
     window.onNativeCalendarPermission = () => {
       if (!$('#settings').hidden) renderAndroidSettings();
       renderAgenda();
@@ -1094,6 +1251,7 @@ function wireUi() {
 
 function onAppVisible() {
   renderSleep();
+  scanSensors();
   updateWakeLock();
   tick();
   checkNativeRing();
@@ -1120,6 +1278,8 @@ function init() {
   if (state.location) maybeRefreshWeather();
   if (!state.location || state.location.auto) locateWithGps();
   setInterval(maybeRefreshWeather, 60 * 1000);
+  setTimeout(scanSensors, 2000);
+  setInterval(() => { scanSensors(); renderSensors(); }, 60 * 1000);
 
   if (!NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
