@@ -151,7 +151,7 @@ button, input { font: inherit; color: inherit; }
 .sensor { white-space: nowrap; }
 .sensor .name { color: var(--fg-soft); margin-right: 0.4em; }
 .sensor .hum { color: var(--fg-soft); }
-.sensor.stale { opacity: 0.5; }
+.sensor.stale, .temp.stale { opacity: 0.5; }
 .thermo-item { border: 1px solid #1d1d1d; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
 .thermo-item .top { display: flex; align-items: center; gap: 10px; }
 .thermo-item .top input[type=text] {
@@ -374,6 +374,15 @@ svg .mask { fill: var(--bg); }
 .alarm-sound select {
   flex: 1;
   min-width: 0;
+  background: #0a0a0a;
+  border: 1px solid #1d1d1d;
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: inherit;
+  font: inherit;
+}
+.row select {
+  max-width: 55%;
   background: #0a0a0a;
   border: 1px solid #1d1d1d;
   border-radius: 8px;
