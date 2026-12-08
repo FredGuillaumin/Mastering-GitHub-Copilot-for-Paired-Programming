@@ -22,8 +22,9 @@ const state = {
   clockStyle: store.get('clockStyle', 'analog'), // 'analog' | 'digital'
   color: store.get('color', '#a0a0a0'),          // text color
   secondHand: store.get('secondHand', true),     // red second hand on the analog dial
-  // Android app: SwitchBot thermometers read over Bluetooth; sensors[id] = {name, show}
-  thermo: Object.assign({ on: true, sensors: {} }, store.get('thermo', {})),
+  // Android app: SwitchBot thermometers read over Bluetooth; sensors[id] = {name, show};
+  // main = id of the sensor shown as the large temperature ('' = weather site)
+  thermo: Object.assign({ on: true, sensors: {}, main: '' }, store.get('thermo', {})),
   showAgenda: store.get('showAgenda', true),     // Android app: next events under the weather
   colorIcons: store.get('colorIcons', true),     // weather symbol in natural colors
   onlyCharging: store.get('onlyCharging', true),  // release the screen when unplugged
@@ -707,10 +708,30 @@ function formatTemp(t) {
   return `${t.toFixed(1).replace('.', ',')}°`;
 }
 
+// Recent reading of the sensor chosen as main temperature, or null (then the weather site is used).
+function mainSensorReading() {
+  const id = state.thermo.main;
+  if (!id || !state.thermo.sensors[id] || !sensorsUsable()) return null;
+  const r = sensorReadings[id];
+  return r && Date.now() - r.at < SENSOR_MAX_AGE_MS ? r : null;
+}
+
+// Large temperature next to the weather symbol: chosen sensor if it has a recent reading, else weather site.
+function renderMainTemp() {
+  const r = mainSensorReading();
+  const current = state.weather && state.weather.data && state.weather.data.current;
+  const el = $('#w-temp');
+  if (r) el.textContent = formatTemp(r.temperature);
+  else el.textContent = current ? `${Math.round(current.temperature_2m)}°` : '--°';
+  el.classList.toggle('stale', !!r && Date.now() - r.at > SENSOR_STALE_MS);
+}
+
 function renderSensors() {
+  renderMainTemp();
   const el = $('#sensors');
   if (!sensorsUsable()) { el.hidden = true; return; }
   const now = Date.now();
+  const mainId = mainSensorReading() ? state.thermo.main : '';
   const rows = Object.entries(state.thermo.sensors)
     .filter(([id, s]) => s.show && sensorReadings[id] && now - sensorReadings[id].at < SENSOR_MAX_AGE_MS)
     .map(([id, s]) => {
@@ -720,11 +741,12 @@ function renderSensors() {
       const name = document.createElement('span');
       name.className = 'name';
       name.textContent = s.name;
+      // The main sensor's temperature is already shown large: only its humidity here.
       const temp = document.createElement('span');
-      temp.textContent = formatTemp(r.temperature);
+      temp.textContent = id === mainId ? '' : formatTemp(r.temperature);
       const hum = document.createElement('span');
       hum.className = 'hum';
-      hum.textContent = ` · ${r.humidity} %${r.battery != null && r.battery <= 15 ? ' · pile faible' : ''}`;
+      hum.textContent = `${id === mainId ? '' : ' · '}${r.humidity} %${r.battery != null && r.battery <= 15 ? ' · pile faible' : ''}`;
       row.append(name, temp, hum);
       return row;
     });
@@ -748,6 +770,7 @@ function renderSensorSettings() {
       : 'Aucun thermomètre trouvé pour l\'instant : approchez-le du téléphone et vérifiez sa pile.';
   }
   $('#thermo-status').textContent = status;
+  renderMainTempSetting();
   const list = $('#thermo-list');
   list.hidden = !t.on;
   list.replaceChildren(...known.map((id) => {
@@ -766,12 +789,19 @@ function renderSensorSettings() {
     name.type = 'text';
     name.value = s.name;
     name.setAttribute('aria-label', 'Nom du thermomètre');
-    name.addEventListener('change', () => { s.name = name.value.trim() || 'Thermomètre'; store.set('thermo', t); renderSensors(); });
+    name.addEventListener('change', () => {
+      s.name = name.value.trim() || 'Thermomètre';
+      store.set('thermo', t); renderSensors(); renderMainTempSetting();
+    });
     const del = document.createElement('button');
     del.className = 'alarm-del';
     del.textContent = '×';
     del.setAttribute('aria-label', 'Oublier ce thermomètre');
-    del.addEventListener('click', () => { delete t.sensors[id]; store.set('thermo', t); renderSensors(); renderSensorSettings(); });
+    del.addEventListener('click', () => {
+      delete t.sensors[id];
+      if (t.main === id) t.main = '';
+      store.set('thermo', t); renderSensors(); renderSensorSettings();
+    });
     top.append(show, name, del);
     const info = document.createElement('div');
     info.className = 'info';
@@ -781,6 +811,25 @@ function renderSensorSettings() {
     box.append(top, info);
     return box;
   }));
+}
+
+// Choice of the large temperature: weather site or one of the known thermometers.
+function renderMainTempSetting() {
+  const t = state.thermo;
+  const ids = Object.keys(t.sensors);
+  const usable = sensorsSupported() && t.on && ids.length > 0;
+  $('#main-temp-row').hidden = !usable;
+  $('#main-temp-hint').hidden = !usable || !t.main;
+  if (!usable) return;
+  const sel = $('#main-temp');
+  const opts = [['', 'Site météo'], ...ids.map((id) => [id, `Thermomètre ${t.sensors[id].name}`])];
+  sel.replaceChildren(...opts.map(([v, label]) => {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = label;
+    return o;
+  }));
+  sel.value = t.sensors[t.main] ? t.main : '';
 }
 
 // While the settings are open, listen more often to find new sensors quickly.
@@ -941,6 +990,7 @@ function renderWeather() {
   const w = state.weather;
   if (!w || !w.data || !w.data.current) {
     weatherMessage(loc ? 'Chargement…' : 'Choisissez un lieu dans les réglages');
+    renderMainTemp();
     return;
   }
   const { current } = w.data;
@@ -948,7 +998,7 @@ function renderWeather() {
   $('#w-icon').innerHTML = weatherIcon(kind, current.is_day);
   $('#w-icon').classList.toggle('colored', state.colorIcons);
   $('#w-icon').setAttribute('aria-label', label);
-  $('#w-temp').textContent = `${Math.round(current.temperature_2m)}°`;
+  renderMainTemp();
   // Old data (no network for a while): say so discreetly.
   const t = new Date(w.fetchedAt);
   weatherMessage(Date.now() - w.fetchedAt > 8 * WEATHER_REFRESH_MS ? `météo de ${pad(t.getHours())}:${pad(t.getMinutes())}` : '');
@@ -1195,6 +1245,12 @@ function wireUi() {
       if (state.showAgenda && calendarSupported() && !NATIVE.hasCalendarPermission()) NATIVE.requestCalendarPermission();
       renderAndroidSettings();
       renderAgenda();
+    });
+    $('#main-temp').addEventListener('change', (e) => {
+      state.thermo.main = e.target.value;
+      store.set('thermo', state.thermo);
+      renderSensors();
+      renderMainTempSetting();
     });
     $('#thermo-on').addEventListener('change', (e) => {
       state.thermo.on = e.target.checked;
