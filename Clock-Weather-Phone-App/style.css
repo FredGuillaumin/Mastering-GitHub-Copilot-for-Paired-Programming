@@ -71,11 +71,13 @@ button, input { font: inherit; color: inherit; }
   white-space: nowrap;
 }
 .clock { display: flex; flex-direction: column; align-items: center; }
+/* Room is kept under the dial for the date and the next alarm */
 .analog {
-  width: min(92cqh, 94cqw);
-  height: min(92cqh, 94cqw);
+  width: min(70cqh, 94cqw);
+  height: min(70cqh, 94cqw);
   stroke-width: 1.6;
 }
+.clock:has(#next-alarm[hidden]) .analog { width: min(80cqh, 94cqw); height: min(80cqh, 94cqw); }
 .analog .face { stroke: var(--fg-faint); stroke-width: 1.2; }
 .analog .tick { stroke: var(--fg-soft); }
 .analog .tick.major { stroke: var(--fg); stroke-width: 3; }
@@ -113,15 +115,24 @@ button, input { font: inherit; color: inherit; }
 .swatches input[type=color]::-webkit-color-swatch { border: 0; border-radius: 50%; }
 .swatch.on, .swatches input.on { border-color: #ccc; }
 .swatches input:not(.on)::-webkit-color-swatch { background: conic-gradient(#c4392b, #c8892a, #4fa86a, #5a8fd0, #a05ad0, #c4392b) !important; }
+/* Date and next alarm, under the clock */
 .date {
-  margin-top: 1.1em;
+  margin-top: 0.5em;
   font-size: 1.05em;
+  line-height: 1.2;
   color: var(--fg-soft);
 }
+.clock.digital .date { margin-top: 0.9em; }
+.clock .next-alarm {
+  margin-top: 0.25em;
+  font-size: 1.45em;
+  line-height: 1.2;
+  color: var(--fg);
+}
 .date::first-letter { text-transform: uppercase; }
-/* Next alarm and battery, on one line under the date */
+/* Battery, under the weather */
 .status {
-  margin-top: 0.4em;
+  margin-top: 0.6em;
   font-size: 0.85em;
   color: var(--fg-soft);
   display: flex;
@@ -140,8 +151,8 @@ button, input { font: inherit; color: inherit; }
 
 /* SwitchBot thermometers (Android app): readings under the weather temperature */
 .sensors {
-  margin-top: 0.2em;
-  font-size: 0.95em;
+  margin-top: 0.25em;
+  font-size: 1.3em;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -150,7 +161,8 @@ button, input { font: inherit; color: inherit; }
 .sensors[hidden] { display: none; }
 .sensor { white-space: nowrap; }
 .sensor .name { color: var(--fg-soft); margin-right: 0.4em; }
-.sensor .hum { color: var(--fg-soft); }
+.sensor .hum { color: var(--fg-soft); font-size: 0.8em; }
+.sensor .t { font-size: 1.3em; font-weight: 300; font-variant-numeric: tabular-nums; }
 .sensor.stale, .temp.stale { opacity: 0.5; }
 /* Temperature from the weather site (not from a thermometer): red */
 .temp.web { color: #e0352b; }
