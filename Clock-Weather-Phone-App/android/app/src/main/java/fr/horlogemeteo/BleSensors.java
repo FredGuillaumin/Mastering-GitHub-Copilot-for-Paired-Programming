@@ -64,7 +64,13 @@ final class BleSensors {
             return;
         }
         Map<String, JSONObject> found = new LinkedHashMap<>();
+        int[] failure = {0};
         callback = new ScanCallback() {
+            @Override
+            public void onScanFailed(int errorCode) {
+                failure[0] = errorCode; // e.g. 6 = started too often: the page tries again a bit later
+            }
+
             @Override
             public void onScanResult(int type, ScanResult result) {
                 record(result, found);
@@ -98,6 +104,7 @@ final class BleSensors {
             JSONObject out = new JSONObject();
             try {
                 out.put("sensors", list);
+                if (list.length() == 0 && failure[0] != 0) out.put("error", "scan_failed_" + failure[0]);
             } catch (JSONException ignored) {
                 // cannot happen
             }
