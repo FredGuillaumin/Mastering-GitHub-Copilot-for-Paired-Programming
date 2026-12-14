@@ -791,6 +791,7 @@ function renderSensors() {
       name.textContent = s.name;
       // The main sensor's temperature is already shown large: only its humidity here.
       const temp = document.createElement('span');
+      temp.className = 't';
       temp.textContent = id === mainId ? '' : formatTemp(r.temperature);
       const hum = document.createElement('span');
       hum.className = 'hum';
