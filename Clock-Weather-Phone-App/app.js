@@ -28,6 +28,7 @@ const state = {
   showAgenda: store.get('showAgenda', true),     // Android app: next events under the weather
   colorIcons: store.get('colorIcons', true),     // weather symbol in natural colors
   onlyCharging: store.get('onlyCharging', true),  // release the screen when unplugged
+  landscapeLock: store.get('landscapeLock', false),  // web version (the APK keeps it natively)
   alarms: store.get('alarms', []),             // [{id, time:'07:00', days:[1..5], enabled, label}]
   location: store.get('location', null),       // {lat, lon, name, auto}
   weather: store.get('weather', null),         // {data, fetchedAt}
@@ -274,8 +275,26 @@ function enterFullscreen() {
   const el = document.documentElement;
   const req = el.requestFullscreen || el.webkitRequestFullscreen;
   if (req && !document.fullscreenElement) {
-    try { const p = req.call(el, { navigationUI: 'hide' }); if (p && p.catch) p.catch(() => {}); } catch { /* not supported */ }
+    try {
+      const p = req.call(el, { navigationUI: 'hide' });
+      if (p && p.then) p.then(applyOrientationLock, () => {});
+    } catch { /* not supported */ }
   }
+}
+
+function landscapeLocked() {
+  return NATIVE && NATIVE.getLandscapeLock ? NATIVE.getLandscapeLock() : state.landscapeLock;
+}
+
+// Web version: browsers only allow it in fullscreen or in the installed app; the APK does it natively.
+function applyOrientationLock() {
+  if (NATIVE) return;
+  const o = screen.orientation;
+  if (!o) return;
+  try {
+    if (state.landscapeLock && o.lock) o.lock('landscape').catch(() => {});
+    else if (o.unlock) o.unlock();
+  } catch { /* not supported */ }
 }
 
 /* ================= Sound ================= */
@@ -665,7 +684,16 @@ const SENSOR_SCAN_MS = 6000;
 const SENSOR_STALE_MS = 15 * 60 * 1000;  // older readings are shown dimmed...
 const SENSOR_MAX_AGE_MS = 60 * 60 * 1000; // ...and hidden after an hour
 const SENSOR_MAX_SHOWN = 2;               // shown by default when found
-const sensorReadings = {};                // id -> {model, temperature, humidity, battery, rssi, at}
+// id -> {model, temperature, humidity, battery, rssi, at}; the last readings are kept so that
+// the values show at once when the app starts again (if less than an hour old).
+const sensorReadings = Object.fromEntries(Object.entries(store.get('sensorReadings', {}))
+  .filter(([, r]) => r && typeof r.temperature === 'number' && Date.now() - r.at < SENSOR_MAX_AGE_MS));
+// At startup (and when the app comes back on screen) listen every 10 s until every displayed
+// thermometer has answered, for up to 3 minutes; then once a minute.
+const SENSOR_FAST_EVERY_MS = 10 * 1000;
+const SENSOR_FAST_FOR_MS = 3 * 60 * 1000;
+const SENSOR_FRESH_MS = 2 * 60 * 1000;
+let sensorFastUntil = 0;
 let sensorScanning = false;
 let sensorError = '';
 let settingsScanTimer = null;
@@ -685,6 +713,24 @@ function scanSensors() {
   setTimeout(() => { sensorScanning = false; }, SENSOR_SCAN_MS + 5000); // in case no answer comes back
 }
 
+// True while a displayed thermometer (or the main-temperature one) has no fresh reading.
+function sensorsMissing() {
+  const ids = Object.entries(state.thermo.sensors)
+    .filter(([id, s]) => s.show || id === state.thermo.main).map(([id]) => id);
+  if (!ids.length) return true; // none known yet: keep looking
+  const now = Date.now();
+  return ids.some((id) => !sensorReadings[id] || now - sensorReadings[id].at > SENSOR_FRESH_MS);
+}
+
+function startSensorFastScan() {
+  sensorFastUntil = Date.now() + SENSOR_FAST_FOR_MS;
+  scanSensors();
+}
+
+function sensorFastTick() {
+  if (Date.now() < sensorFastUntil && sensorsMissing()) scanSensors();
+}
+
 // Called by the Android app at the end of each listening window.
 function onNativeSensors(result) {
   sensorScanning = false;
@@ -700,6 +746,7 @@ function onNativeSensors(result) {
     }
   }
   if (added) store.set('thermo', state.thermo);
+  if (result && result.sensors && result.sensors.length) store.set('sensorReadings', sensorReadings);
   renderSensors();
   if (!$('#settings').hidden) renderSensorSettings();
 }
@@ -724,6 +771,7 @@ function renderMainTemp() {
   if (r) el.textContent = formatTemp(r.temperature);
   else el.textContent = current ? `${Math.round(current.temperature_2m)}°` : '--°';
   el.classList.toggle('stale', !!r && Date.now() - r.at > SENSOR_STALE_MS);
+  el.classList.toggle('web', !r && !!current);
 }
 
 function renderSensors() {
@@ -1111,6 +1159,8 @@ function openSettings() {
   renderDimSettings();
   renderSleepSettings();
   $('#only-charging').checked = state.onlyCharging;
+  $('#landscape-lock').checked = landscapeLocked();
+  $('#landscape-hint').hidden = !!NATIVE;
   $('#second-hand').checked = state.secondHand;
   $('#color-icons').checked = state.colorIcons;
   renderStyleButtons();
@@ -1236,6 +1286,13 @@ function wireUi() {
     store.set('onlyCharging', state.onlyCharging);
     updateWakeLock();
   });
+  $('#landscape-lock').addEventListener('change', (e) => {
+    if (NATIVE && NATIVE.setLandscapeLock) { NATIVE.setLandscapeLock(e.target.checked); return; }
+    state.landscapeLock = e.target.checked;
+    store.set('landscapeLock', state.landscapeLock);
+    if (state.landscapeLock) enterFullscreen();
+    applyOrientationLock();
+  });
   $('#fullscreen').addEventListener('click', enterFullscreen);
   if (NATIVE) {
     $('#auto-start').addEventListener('change', (e) => NATIVE.setAutoStart(e.target.checked));
@@ -1262,6 +1319,7 @@ function wireUi() {
     });
     window.onNativeSensors = onNativeSensors;
     window.onNativeSensorPermission = () => {
+      sensorFastUntil = Date.now() + SENSOR_FAST_FOR_MS;
       if (!$('#settings').hidden) renderSensorSettings();
       scanSensors();
     };
@@ -1307,7 +1365,7 @@ function wireUi() {
 
 function onAppVisible() {
   renderSleep();
-  scanSensors();
+  startSensorFastScan();
   updateWakeLock();
   tick();
   checkNativeRing();
@@ -1324,6 +1382,7 @@ function init() {
   applyBrightness();
   buildDial();
   wireUi();
+  applyOrientationLock();
   scheduleTick();
   renderWeather();
   unlockAudio();      // works without a touch when the browser allows it
@@ -1334,7 +1393,9 @@ function init() {
   if (state.location) maybeRefreshWeather();
   if (!state.location || state.location.auto) locateWithGps();
   setInterval(maybeRefreshWeather, 60 * 1000);
-  setTimeout(scanSensors, 2000);
+  renderSensors(); // last known readings, before the first answer
+  setTimeout(startSensorFastScan, 500);
+  setInterval(sensorFastTick, SENSOR_FAST_EVERY_MS);
   setInterval(() => { scanSensors(); renderSensors(); }, 60 * 1000);
 
   if (!NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
