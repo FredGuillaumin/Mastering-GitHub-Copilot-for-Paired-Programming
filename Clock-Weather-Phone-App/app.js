@@ -20,6 +20,7 @@ const state = {
   sleep: Object.assign({ on: true, from: '23:00', to: '06:30' }, store.get('sleep', {})),
   dimSchedule: Object.assign({ on: true, night: '22:30', nightLevel: 20, day: '07:00', dayLevel: 100 }, store.get('dimSchedule', {})),
   clockStyle: store.get('clockStyle', 'analog'), // 'analog' | 'digital'
+  clockSize: store.get('clockSize', 120),         // % of the base size, limited to what fits
   color: store.get('color', '#a0a0a0'),          // text color
   secondHand: store.get('secondHand', true),     // red second hand on the analog dial
   // Android app: SwitchBot thermometers read over Bluetooth; sensors[id] = {name, show};
@@ -52,6 +53,11 @@ function applyColor() {
   root.setProperty('--fg-soft', shade(0.66));
   root.setProperty('--fg-faint', shade(0.36));
   root.setProperty('--line', shade(0.14));
+}
+
+function applyClockSize() {
+  document.documentElement.style.setProperty('--clock-k', String(state.clockSize / 100));
+  $('#clock-size-val').textContent = `${state.clockSize} %`;
 }
 
 function renderColorChoice() {
@@ -1165,6 +1171,7 @@ function openSettings() {
   $('#second-hand').checked = state.secondHand;
   $('#color-icons').checked = state.colorIcons;
   renderStyleButtons();
+  $('#clock-size').value = state.clockSize;
   renderColorChoice();
   renderAlarmList();
   renderLocation();
@@ -1264,6 +1271,11 @@ function wireUi() {
       previewBrightness(state.dimSchedule[key]);
     });
   }
+  $('#clock-size').addEventListener('input', (e) => {
+    state.clockSize = Number(e.target.value);
+    store.set('clockSize', state.clockSize);
+    applyClockSize();
+  });
   document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
     state.clockStyle = b.dataset.style;
     store.set('clockStyle', state.clockStyle);
@@ -1380,6 +1392,7 @@ function onAppVisible() {
 /* ================= Startup ================= */
 function init() {
   applyColor();
+  applyClockSize();
   applyBrightness();
   buildDial();
   wireUi();
