@@ -28,6 +28,7 @@ const state = {
   showAgenda: store.get('showAgenda', true),     // Android app: next events under the weather
   colorIcons: store.get('colorIcons', true),     // weather symbol in natural colors
   onlyCharging: store.get('onlyCharging', true),  // release the screen when unplugged
+  landscapeLock: store.get('landscapeLock', false),  // web version (the APK keeps it natively)
   alarms: store.get('alarms', []),             // [{id, time:'07:00', days:[1..5], enabled, label}]
   location: store.get('location', null),       // {lat, lon, name, auto}
   weather: store.get('weather', null),         // {data, fetchedAt}
@@ -274,8 +275,26 @@ function enterFullscreen() {
   const el = document.documentElement;
   const req = el.requestFullscreen || el.webkitRequestFullscreen;
   if (req && !document.fullscreenElement) {
-    try { const p = req.call(el, { navigationUI: 'hide' }); if (p && p.catch) p.catch(() => {}); } catch { /* not supported */ }
+    try {
+      const p = req.call(el, { navigationUI: 'hide' });
+      if (p && p.then) p.then(applyOrientationLock, () => {});
+    } catch { /* not supported */ }
   }
+}
+
+function landscapeLocked() {
+  return NATIVE && NATIVE.getLandscapeLock ? NATIVE.getLandscapeLock() : state.landscapeLock;
+}
+
+// Web version: browsers only allow it in fullscreen or in the installed app; the APK does it natively.
+function applyOrientationLock() {
+  if (NATIVE) return;
+  const o = screen.orientation;
+  if (!o) return;
+  try {
+    if (state.landscapeLock && o.lock) o.lock('landscape').catch(() => {});
+    else if (o.unlock) o.unlock();
+  } catch { /* not supported */ }
 }
 
 /* ================= Sound ================= */
@@ -724,6 +743,7 @@ function renderMainTemp() {
   if (r) el.textContent = formatTemp(r.temperature);
   else el.textContent = current ? `${Math.round(current.temperature_2m)}°` : '--°';
   el.classList.toggle('stale', !!r && Date.now() - r.at > SENSOR_STALE_MS);
+  el.classList.toggle('web', !r && !!current);
 }
 
 function renderSensors() {
@@ -1111,6 +1131,8 @@ function openSettings() {
   renderDimSettings();
   renderSleepSettings();
   $('#only-charging').checked = state.onlyCharging;
+  $('#landscape-lock').checked = landscapeLocked();
+  $('#landscape-hint').hidden = !!NATIVE;
   $('#second-hand').checked = state.secondHand;
   $('#color-icons').checked = state.colorIcons;
   renderStyleButtons();
@@ -1236,6 +1258,13 @@ function wireUi() {
     store.set('onlyCharging', state.onlyCharging);
     updateWakeLock();
   });
+  $('#landscape-lock').addEventListener('change', (e) => {
+    if (NATIVE && NATIVE.setLandscapeLock) { NATIVE.setLandscapeLock(e.target.checked); return; }
+    state.landscapeLock = e.target.checked;
+    store.set('landscapeLock', state.landscapeLock);
+    if (state.landscapeLock) enterFullscreen();
+    applyOrientationLock();
+  });
   $('#fullscreen').addEventListener('click', enterFullscreen);
   if (NATIVE) {
     $('#auto-start').addEventListener('change', (e) => NATIVE.setAutoStart(e.target.checked));
@@ -1324,6 +1353,7 @@ function init() {
   applyBrightness();
   buildDial();
   wireUi();
+  applyOrientationLock();
   scheduleTick();
   renderWeather();
   unlockAudio();      // works without a touch when the browser allows it

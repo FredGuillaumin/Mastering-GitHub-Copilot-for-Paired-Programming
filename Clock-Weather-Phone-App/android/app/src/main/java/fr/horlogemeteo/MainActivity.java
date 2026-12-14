@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -65,6 +66,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         App.createChannels(this);
+        applyOrientation();
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
@@ -340,6 +342,13 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Landscape only (both ways up) when locked, otherwise follows the phone. */
+    private void applyOrientation() {
+        setRequestedOrientation(App.landscapeLock(this)
+                ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+    }
+
     // ---------------------------------------------------------------- bridge for the page
 
     private class Bridge {
@@ -411,6 +420,17 @@ public class MainActivity extends Activity {
             } catch (PackageManager.NameNotFoundException e) {
                 return "?";
             }
+        }
+
+        @JavascriptInterface
+        public boolean getLandscapeLock() {
+            return App.landscapeLock(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void setLandscapeLock(boolean on) {
+            App.setLandscapeLock(MainActivity.this, on);
+            runOnUiThread(MainActivity.this::applyOrientation);
         }
 
         @JavascriptInterface

@@ -152,6 +152,8 @@ button, input { font: inherit; color: inherit; }
 .sensor .name { color: var(--fg-soft); margin-right: 0.4em; }
 .sensor .hum { color: var(--fg-soft); }
 .sensor.stale, .temp.stale { opacity: 0.5; }
+/* Temperature from the weather site (not from a thermometer): red */
+.temp.web { color: #e0352b; }
 .thermo-item { border: 1px solid #1d1d1d; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
 .thermo-item .top { display: flex; align-items: center; gap: 10px; }
 .thermo-item .top input[type=text] {

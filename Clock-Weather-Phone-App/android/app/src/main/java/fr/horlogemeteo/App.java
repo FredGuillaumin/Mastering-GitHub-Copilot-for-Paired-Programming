@@ -24,6 +24,7 @@ final class App {
     private static final String KEY_NEXT_ALARM = "nextAlarm";
     private static final String KEY_PENDING_RING = "pendingRing";
     private static final String KEY_AUTO_START = "autoStart";
+    private static final String KEY_LANDSCAPE_LOCK = "landscapeLock";
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("horloge", Context.MODE_PRIVATE);
@@ -42,6 +43,10 @@ final class App {
 
     static boolean autoStart(Context c) { return prefs(c).getBoolean(KEY_AUTO_START, true); }
     static void setAutoStart(Context c, boolean on) { prefs(c).edit().putBoolean(KEY_AUTO_START, on).apply(); }
+
+    /** Display kept in landscape (either way up) instead of following the phone. */
+    static boolean landscapeLock(Context c) { return prefs(c).getBoolean(KEY_LANDSCAPE_LOCK, false); }
+    static void setLandscapeLock(Context c, boolean on) { prefs(c).edit().putBoolean(KEY_LANDSCAPE_LOCK, on).apply(); }
 
     static void createChannels(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
