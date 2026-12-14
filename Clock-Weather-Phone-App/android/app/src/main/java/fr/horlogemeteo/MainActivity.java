@@ -17,7 +17,10 @@ import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -56,6 +59,20 @@ public class MainActivity extends Activity {
     private WebView web;
     private BroadcastReceiver batteryReceiver;
     private Intent lastBattery;
+
+    // "Only while charging over USB": close the app when the cable is pulled out (after a short
+    // grace period), or after a while without a touch when it was opened without the cable.
+    // Never while an alarm rings.
+    private static final long CLOSE_AFTER_UNPLUG_MS = 5_000;
+    private static final long CLOSE_WHEN_IDLE_MS = 2 * 60_000;
+    private final Handler closer = new Handler(Looper.getMainLooper());
+    private boolean closeArmed;
+    private final Runnable closeApp = () -> {
+        closeArmed = false;
+        if (shouldCloseUnplugged()) finishAndRemoveTask();
+    };
+    private Boolean wiredCharging; // null until the first battery update after (re)opening
+    private boolean ringing;
     private GeolocationPermissions.Callback pendingGeo;
     private String pendingGeoOrigin;
     private boolean permissionRequestRunning;
@@ -125,6 +142,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         inForeground = false;
+        closer.removeCallbacks(closeApp);
+        closeArmed = false;
+        wiredCharging = null;
         stopBatteryUpdates();
         web.onPause();
         super.onPause();
@@ -219,10 +239,41 @@ public class MainActivity extends Activity {
         if (b == null) return;
         int level = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
         int scale = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-        boolean plugged = b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+        int plugType = b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+        boolean plugged = plugType != 0;
+        boolean wired = plugged && plugType != BatteryManager.BATTERY_PLUGGED_WIRELESS; // cable (USB, charger, dock)
+        Boolean wasWired = wiredCharging;
+        wiredCharging = wired;
+        boolean justUnplugged = Boolean.TRUE.equals(wasWired) && !wired;
+        scheduleCloseUnplugged(justUnplugged ? CLOSE_AFTER_UNPLUG_MS : CLOSE_WHEN_IDLE_MS,
+                wasWired == null || wasWired != wired);
         if (level < 0 || scale <= 0) return;
         web.evaluateJavascript("window.onNativeBattery && window.onNativeBattery("
                 + (level / (double) scale) + "," + plugged + ")", null);
+    }
+
+    private boolean shouldCloseUnplugged() {
+        return inForeground && !ringing && Boolean.FALSE.equals(wiredCharging) && App.closeUnplugged(this);
+    }
+
+    /** (Re)arms the closing timer, or cancels it when it no longer applies. */
+    private void scheduleCloseUnplugged(long delayMs, boolean restart) {
+        if (!shouldCloseUnplugged()) {
+            closer.removeCallbacks(closeApp);
+            closeArmed = false;
+            return;
+        }
+        if (!restart && closeArmed) return;
+        closer.removeCallbacks(closeApp);
+        closer.postDelayed(closeApp, delayMs);
+        closeArmed = true;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        // Opened without the cable (e.g. to change the settings): stays open while it is used.
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) scheduleCloseUnplugged(CLOSE_WHEN_IDLE_MS, true);
+        return super.dispatchTouchEvent(ev);
     }
 
     // ---------------------------------------------------------------- permissions
@@ -385,6 +436,7 @@ public class MainActivity extends Activity {
         /** Alarm ringing: make sure the media volume (used by the page) is audible. */
         @JavascriptInterface
         public void ringStarted() {
+            runOnUiThread(() -> { ringing = true; scheduleCloseUnplugged(0, true); });
             AlarmReceiver.cancelNotification(MainActivity.this);
             AudioManager am = getSystemService(AudioManager.class);
             int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
@@ -402,6 +454,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void ringStopped() {
+            runOnUiThread(() -> { ringing = false; scheduleCloseUnplugged(CLOSE_WHEN_IDLE_MS, true); });
             AlarmReceiver.cancelNotification(MainActivity.this);
             if (volumeBeforeRing < 0) return;
             try {
@@ -420,6 +473,17 @@ public class MainActivity extends Activity {
             } catch (PackageManager.NameNotFoundException e) {
                 return "?";
             }
+        }
+
+        @JavascriptInterface
+        public boolean getCloseUnplugged() {
+            return App.closeUnplugged(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void setCloseUnplugged(boolean on) {
+            App.setCloseUnplugged(MainActivity.this, on);
+            runOnUiThread(() -> scheduleCloseUnplugged(CLOSE_WHEN_IDLE_MS, true));
         }
 
         @JavascriptInterface

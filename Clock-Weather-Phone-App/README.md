@@ -18,6 +18,7 @@ L'APK reprend exactement la même interface et ajoute ce qu'une page web ne peut
 
 - **Vrai réveil** : il sonne même si l'application est fermée ou le téléphone verrouillé (réveil système Android, icône d'alarme dans la barre d'état). Si l'application tarde à s'afficher, le son d'alarme du téléphone sonne en attendant.
 - **Ouverture automatique quand le téléphone est en charge et en paysage** (sans MacroDroid). Une notification discrète « Ouverture automatique en charge » reste affichée pour que ça fonctionne.
+- Option **Seulement en charge USB** : l'appli se ferme 5 s après avoir débranché le câble (la charge sans fil ne compte pas), ou après 2 min sans toucher l'écran si elle a été ouverte sans câble ; jamais pendant que le réveil sonne (le réveil et sa répétition sonnent quand même, appli fermée).
 - Affichage **par-dessus l'écran de verrouillage**, plein écran, écran maintenu allumé en charge.
 - Le son du réveil (bips ou radio) n'a plus besoin d'un premier toucher ; le volume « média » est remonté à 40 % pendant la sonnerie s'il était plus bas.
 
