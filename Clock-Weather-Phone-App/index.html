@@ -209,6 +209,20 @@
           <select id="main-temp"></select>
         </label>
         <p id="main-temp-hint" class="hint" hidden>Sans mesure récente du thermomètre (plus d'une heure), la température du site météo s'affiche.</p>
+        <div id="fbx-block" hidden>
+          <p class="subhead">Partage par la Freebox</p>
+          <p id="fbx-status" class="hint"></p>
+          <button id="fbx-pair" class="text-btn">Associer à la Freebox</button>
+          <label class="row">
+            <span>Serveur secondaire : envoyer les mesures à la Freebox</span>
+            <input id="fbx-relay" type="checkbox">
+          </label>
+          <label class="row">
+            <span>Thermomètre introuvable : lire les mesures sur la Freebox</span>
+            <input id="fbx-read" type="checkbox">
+          </label>
+          <p id="fbx-info" class="hint" hidden></p>
+        </div>
         <p id="fsi-status" class="hint"></p>
         <button id="fsi-btn" class="text-btn" hidden>Autoriser le réveil plein écran</button>
       </section>

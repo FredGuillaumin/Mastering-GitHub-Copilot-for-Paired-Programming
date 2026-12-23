@@ -37,6 +37,18 @@ import android.webkit.WebViewClient;
 import android.window.OnBackInvokedDispatcher;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.security.KeyStore;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateFactory;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManagerFactory;
+
+import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -78,6 +90,8 @@ public class MainActivity extends Activity {
     private boolean permissionRequestRunning;
     private int volumeBeforeRing = -1;
     private final BleSensors sensors = new BleSensors();
+    private final ExecutorService freeboxThread = Executors.newSingleThreadExecutor();
+    private FreeboxClient freebox;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -152,6 +166,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        freeboxThread.shutdownNow();
         web.destroy();
         super.onDestroy();
     }
@@ -274,6 +289,80 @@ public class MainActivity extends Activity {
         // Opened without the cable (e.g. to change the settings): stays open while it is used.
         if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) scheduleCloseUnplugged(CLOSE_WHEN_IDLE_MS, true);
         return super.dispatchTouchEvent(ev);
+    }
+
+    // ---------------------------------------------------------------- Freebox
+
+    /** Client for the Freebox API; its access key is kept in a preference file left out of backups. */
+    private synchronized FreeboxClient freebox() {
+        if (freebox == null) {
+            android.content.SharedPreferences p = getSharedPreferences("freebox", MODE_PRIVATE);
+            FreeboxClient.Store store = new FreeboxClient.Store() {
+                @Override public String get(String key) { return p.getString(key, null); }
+                @Override public void put(String key, String value) {
+                    if (value == null) p.edit().remove(key).apply();
+                    else p.edit().putString(key, value).apply();
+                }
+            };
+            freebox = new FreeboxClient(store, freeboxSsl(),
+                    "https://mafreebox.freebox.fr", "http://mafreebox.freebox.fr");
+        }
+        return freebox;
+    }
+
+    /** TLS that trusts the Freebox root certificates (the Freebox does not use public ones). */
+    private SSLSocketFactory freeboxSsl() {
+        try (InputStream in = getResources().openRawResource(R.raw.freebox_ca)) {
+            KeyStore ks = KeyStore.getInstance(KeyStore.getDefaultType());
+            ks.load(null, null);
+            int i = 0;
+            for (Certificate c : CertificateFactory.getInstance("X.509").generateCertificates(in)) {
+                ks.setCertificateEntry("freebox" + i++, c);
+            }
+            TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            tmf.init(ks);
+            SSLContext ctx = SSLContext.getInstance("TLS");
+            ctx.init(null, tmf.getTrustManagers(), null);
+            return ctx.getSocketFactory();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private interface FreeboxJob {
+        void run(JSONObject out) throws Exception;
+    }
+
+    /** Runs a Freebox operation in the background, then calls window.onFreebox(result) in the page. */
+    private void freeboxAsync(String op, FreeboxJob job) {
+        freeboxThread.execute(() -> {
+            JSONObject out = new JSONObject();
+            try {
+                out.put("op", op);
+                job.run(out);
+                out.put("ok", true);
+            } catch (FreeboxClient.FbxException e) {
+                putQuietly(out, "error", e.code);
+            } catch (InterruptedException e) {
+                return;
+            } catch (Exception e) {
+                putQuietly(out, "error", "unreachable");
+                putQuietly(out, "detail", e.toString());
+            }
+            pushFreebox(out);
+        });
+    }
+
+    private void pushFreebox(JSONObject o) {
+        runOnUiThread(() -> web.evaluateJavascript("window.onFreebox && window.onFreebox(" + o + ")", null));
+    }
+
+    private static void putQuietly(JSONObject o, String k, Object v) {
+        try {
+            o.put(k, v);
+        } catch (org.json.JSONException ignored) {
+            // cannot happen with these values
+        }
     }
 
     // ---------------------------------------------------------------- permissions
@@ -473,6 +562,48 @@ public class MainActivity extends Activity {
             } catch (PackageManager.NameNotFoundException e) {
                 return "?";
             }
+        }
+
+        /** {paired, name, domain, remote}. */
+        @JavascriptInterface
+        public String freeboxInfo() {
+            try {
+                return freebox().info().toString();
+            } catch (Exception e) {
+                return "{\"paired\":false}";
+            }
+        }
+
+        /** Asks the Freebox for access; the user accepts on the Freebox. Answers op "pair". */
+        @JavascriptInterface
+        public void freeboxPair() {
+            freeboxAsync("pair", out -> {
+                String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                JSONObject perms = freebox().pair("Horloge Météo", version, Build.MODEL, status -> {
+                    JSONObject p = new JSONObject();
+                    putQuietly(p, "op", "pair");
+                    putQuietly(p, "pending", true);
+                    pushFreebox(p);
+                });
+                out.put("explorer", perms.optBoolean("explorer", false));
+            });
+        }
+
+        @JavascriptInterface
+        public void freeboxForget() {
+            freeboxThread.execute(() -> freebox().forget());
+        }
+
+        /** Writes the thermometer readings (JSON text) to the Freebox. Answers op "publish". */
+        @JavascriptInterface
+        public void freeboxPublish(String json) {
+            freeboxAsync("publish", out -> freebox().publish(json));
+        }
+
+        /** Reads the readings written by another phone. Answers op "read" with "data". */
+        @JavascriptInterface
+        public void freeboxRead() {
+            freeboxAsync("read", out -> out.put("data", freebox().read()));
         }
 
         @JavascriptInterface

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Everything in HTTPS, except the Freebox found on the home network (pairing), which may
+     still answer in plain HTTP on older firmware. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">mafreebox.freebox.fr</domain>
+    </domain-config>
+</network-security-config>

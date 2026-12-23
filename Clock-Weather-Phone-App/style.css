@@ -167,8 +167,11 @@ svg.analog {
 .sensor .hum { color: var(--fg-soft); font-size: 0.8em; }
 .sensor .t { font-size: 1.3em; font-weight: 300; font-variant-numeric: tabular-nums; }
 .sensor.stale, .temp.stale { opacity: 0.5; }
+.sensors .via { font-size: 0.6em; color: var(--fg-soft); }
 /* Temperature from the weather site (not from a thermometer): red */
 .temp.web { color: #e0352b; }
+.subhead { margin: 18px 0 4px; font-size: 0.82rem; letter-spacing: 0.08em; text-transform: uppercase; color: #777; }
+#fbx-block[hidden] { display: none; }
 .thermo-item { border: 1px solid #1d1d1d; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
 .thermo-item .top { display: flex; align-items: center; gap: 10px; }
 .thermo-item .top input[type=text] {
