@@ -199,9 +199,16 @@
         </label>
         <p id="agenda-status" class="hint"></p>
         <label class="row">
-          <span>Thermomètres SwitchBot (Bluetooth)</span>
+          <span>Thermomètres SwitchBot</span>
           <input id="thermo-on" type="checkbox">
         </label>
+        <div class="row" hidden>
+          <span>Source des mesures</span>
+          <div id="thermo-source" class="seg" role="group" aria-label="Source des mesures">
+            <button type="button" data-source="ble">Thermomètre externe</button>
+            <button type="button" data-source="freebox">Données Freebox</button>
+          </div>
+        </div>
         <p id="thermo-status" class="hint"></p>
         <div id="thermo-list"></div>
         <label id="main-temp-row" class="row" hidden>
@@ -213,14 +220,6 @@
           <p class="subhead">Partage par la Freebox</p>
           <p id="fbx-status" class="hint"></p>
           <button id="fbx-pair" class="text-btn">Associer à la Freebox</button>
-          <label class="row">
-            <span>Serveur secondaire : envoyer les mesures à la Freebox</span>
-            <input id="fbx-relay" type="checkbox">
-          </label>
-          <label class="row">
-            <span>Thermomètre introuvable : lire les mesures sur la Freebox</span>
-            <input id="fbx-read" type="checkbox">
-          </label>
           <p id="fbx-info" class="hint" hidden></p>
         </div>
         <p id="fsi-status" class="hint"></p>
