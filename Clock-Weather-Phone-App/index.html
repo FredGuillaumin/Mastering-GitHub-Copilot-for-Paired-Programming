@@ -189,6 +189,11 @@
         <p id="overlay-status" class="hint"></p>
         <button id="overlay-btn" class="text-btn" hidden>Autoriser l'ouverture automatique</button>
         <label class="row">
+          <span>Seulement en charge USB (fermer l'appli sinon)</span>
+          <input id="close-unplugged" type="checkbox">
+        </label>
+        <p id="close-unplugged-hint" class="hint" hidden>L'appli se ferme 5 secondes après avoir débranché le câble (pas en charge sans fil). Ouverte sans câble, elle se ferme après 2 minutes sans toucher l'écran. Jamais pendant que le réveil sonne.</p>
+        <label class="row">
           <span>Afficher l'agenda (aujourd'hui et demain)</span>
           <input id="show-agenda" type="checkbox">
         </label>

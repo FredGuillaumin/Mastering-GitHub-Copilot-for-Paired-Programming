@@ -1190,6 +1190,10 @@ function renderAndroidSettings() {
   $('#fullscreen').hidden = true;
   $('#alarm-hint').textContent = 'Le réveil sonne même si l\'application est fermée ou le téléphone verrouillé (vérifiez que le volume « média » n\'est pas coupé).';
   $('#auto-start').checked = NATIVE.getAutoStart();
+  const canClose = !!NATIVE.getCloseUnplugged;
+  $('#close-unplugged').closest('.row').hidden = !canClose;
+  if (canClose) $('#close-unplugged').checked = NATIVE.getCloseUnplugged();
+  $('#close-unplugged-hint').hidden = !canClose || !$('#close-unplugged').checked;
   const overlay = NATIVE.canDrawOverlays();
   $('#overlay-btn').hidden = overlay;
   $('#overlay-status').textContent = overlay
@@ -1309,6 +1313,10 @@ function wireUi() {
   $('#fullscreen').addEventListener('click', enterFullscreen);
   if (NATIVE) {
     $('#auto-start').addEventListener('change', (e) => NATIVE.setAutoStart(e.target.checked));
+    $('#close-unplugged').addEventListener('change', (e) => {
+      if (NATIVE.setCloseUnplugged) NATIVE.setCloseUnplugged(e.target.checked);
+      $('#close-unplugged-hint').hidden = !e.target.checked;
+    });
     $('#show-agenda').addEventListener('change', (e) => {
       state.showAgenda = e.target.checked;
       store.set('showAgenda', state.showAgenda);

@@ -25,6 +25,7 @@ final class App {
     private static final String KEY_PENDING_RING = "pendingRing";
     private static final String KEY_AUTO_START = "autoStart";
     private static final String KEY_LANDSCAPE_LOCK = "landscapeLock";
+    private static final String KEY_CLOSE_UNPLUGGED = "closeUnplugged";
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("horloge", Context.MODE_PRIVATE);
@@ -47,6 +48,10 @@ final class App {
     /** Display kept in landscape (either way up) instead of following the phone. */
     static boolean landscapeLock(Context c) { return prefs(c).getBoolean(KEY_LANDSCAPE_LOCK, false); }
     static void setLandscapeLock(Context c, boolean on) { prefs(c).edit().putBoolean(KEY_LANDSCAPE_LOCK, on).apply(); }
+
+    /** App closed when it is not charging through the USB cable. */
+    static boolean closeUnplugged(Context c) { return prefs(c).getBoolean(KEY_CLOSE_UNPLUGGED, false); }
+    static void setCloseUnplugged(Context c, boolean on) { prefs(c).edit().putBoolean(KEY_CLOSE_UNPLUGGED, on).apply(); }
 
     static void createChannels(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
