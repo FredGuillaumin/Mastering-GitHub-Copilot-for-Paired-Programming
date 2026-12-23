@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: the Freebox access key stays on this phone. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="freebox.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="freebox.xml" />
+    </device-transfer>
+</data-extraction-rules>

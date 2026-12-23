@@ -32,7 +32,9 @@
         android:label="Horloge Météo"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/Theme.Horloge"
-        android:usesCleartextTraffic="false">
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:networkSecurityConfig="@xml/network_security_config">
 
         <activity
             android:name=".MainActivity"

@@ -25,7 +25,15 @@ const state = {
   secondHand: store.get('secondHand', true),     // red second hand on the analog dial
   // Android app: SwitchBot thermometers read over Bluetooth; sensors[id] = {name, show};
   // main = id of the sensor shown as the large temperature ('' = weather site)
-  thermo: Object.assign({ on: true, sensors: {}, main: '' }, store.get('thermo', {})),
+  // source: 'ble' = thermometer heard over Bluetooth (its readings are also recorded on the
+  // Freebox once paired); 'freebox' = readings read on the Freebox (recorded there by another phone)
+  thermo: (() => {
+    const t = Object.assign({ on: true, sensors: {}, main: '' }, store.get('thermo', {}));
+    if (t.source !== 'ble' && t.source !== 'freebox') t.source = t.fbxRead ? 'freebox' : 'ble'; // 2.5 settings
+    delete t.fbxRelay;
+    delete t.fbxRead;
+    return t;
+  })(),
   showAgenda: store.get('showAgenda', true),     // Android app: next events under the weather
   colorIcons: store.get('colorIcons', true),     // weather symbol in natural colors
   onlyCharging: store.get('onlyCharging', true),  // release the screen when unplugged
@@ -709,7 +717,12 @@ function sensorsSupported() {
 }
 
 function sensorsUsable() {
-  return sensorsSupported() && state.thermo.on && NATIVE.hasSensorPermission();
+  return sensorsSupported() && state.thermo.on && !freeboxReadOn() && NATIVE.hasSensorPermission();
+}
+
+// Readings can be shown: from Bluetooth here, or from the Freebox.
+function sensorsShown() {
+  return sensorsSupported() && state.thermo.on && (NATIVE.hasSensorPermission() || freeboxReadOn());
 }
 
 function scanSensors() {
@@ -731,10 +744,12 @@ function sensorsMissing() {
 function startSensorFastScan() {
   sensorFastUntil = Date.now() + SENSOR_FAST_FOR_MS;
   scanSensors();
+  maybeReadFromFreebox(); // "Données Freebox": read at once
 }
 
 function sensorFastTick() {
   if (Date.now() < sensorFastUntil && sensorsMissing()) scanSensors();
+  maybeReadFromFreebox();
 }
 
 // Called by the Android app at the end of each listening window.
@@ -752,9 +767,171 @@ function onNativeSensors(result) {
     }
   }
   if (added) store.set('thermo', state.thermo);
-  if (result && result.sensors && result.sensors.length) store.set('sensorReadings', sensorReadings);
+  if (result && result.sensors && result.sensors.length) {
+    store.set('sensorReadings', sensorReadings);
+    maybePublishToFreebox();
+  }
   renderSensors();
   if (!$('#settings').hidden) renderSensorSettings();
+  maybeReadFromFreebox();
+}
+
+/* ---------- Sharing the readings through the Freebox ----------
+   Source "Thermomètre externe": the phone hears the thermometers over Bluetooth and, once paired,
+   records their readings every 5 minutes in a small file on the Freebox disk.
+   Source "Données Freebox": the phone reads that file every 5 minutes (no Bluetooth). */
+const FBX_EVERY_MS = 5 * 60 * 1000;
+const FBX_RETRY_MS = 60 * 1000;
+const fbx = { busy: {}, nextPublish: 0, nextRead: 0, lastPublish: 0, lastRead: 0, dataAt: 0,
+  publishError: '', readError: '', pairing: false, pairError: '', explorer: null };
+
+function freeboxSupported() {
+  return !!(NATIVE && NATIVE.freeboxInfo);
+}
+
+function freeboxInfo() {
+  if (!freeboxSupported()) return { paired: false };
+  try { return JSON.parse(NATIVE.freeboxInfo()); } catch { return { paired: false }; }
+}
+
+// "Données Freebox": the readings come from the Freebox, not from Bluetooth.
+function freeboxReadOn() {
+  return freeboxSupported() && state.thermo.source === 'freebox';
+}
+
+function maybePublishToFreebox() {
+  // "Thermomètre externe": what this phone hears is recorded on the Freebox (once paired).
+  if (!freeboxSupported() || !state.thermo.on || freeboxReadOn() || fbx.busy.publish) return;
+  const now = Date.now();
+  if (now < fbx.nextPublish || !freeboxInfo().paired) return;
+  const sensors = {};
+  for (const [id, r] of Object.entries(sensorReadings)) {
+    if (r.remote || now - r.at > SENSOR_MAX_AGE_MS) continue; // only what this phone heard itself
+    const s = state.thermo.sensors[id];
+    sensors[id] = { name: s ? s.name : 'Thermomètre', model: r.model, temperature: r.temperature,
+      humidity: r.humidity, battery: r.battery, at: r.at };
+  }
+  if (!Object.keys(sensors).length) return;
+  fbx.busy.publish = true;
+  fbx.nextPublish = now + FBX_EVERY_MS;
+  NATIVE.freeboxPublish(JSON.stringify({ v: 1, app: 'Horloge Météo', at: now, sensors }));
+}
+
+function maybeReadFromFreebox() {
+  if (!freeboxReadOn() || !state.thermo.on || fbx.busy.read || document.visibilityState !== 'visible') return;
+  const now = Date.now();
+  if (now < fbx.nextRead || !freeboxInfo().paired) return;
+  fbx.busy.read = true;
+  fbx.nextRead = now + FBX_EVERY_MS;
+  NATIVE.freeboxRead();
+}
+
+// Readings sent by the other phone: kept when newer than what this phone has.
+function mergeFreeboxReadings(data) {
+  const now = Date.now();
+  let added = false;
+  for (const [id, r] of Object.entries((data && data.sensors) || {})) {
+    if (!r || typeof r.temperature !== 'number' || typeof r.at !== 'number') continue;
+    const at = Math.min(r.at, now);
+    if (now - at > SENSOR_MAX_AGE_MS || (sensorReadings[id] && sensorReadings[id].at >= at)) continue;
+    sensorReadings[id] = { id, model: r.model || '', temperature: r.temperature, humidity: r.humidity,
+      battery: r.battery, at, remote: true };
+    if (!state.thermo.sensors[id]) {
+      const shown = Object.values(state.thermo.sensors).filter((x) => x.show).length;
+      state.thermo.sensors[id] = { name: String(r.name || 'Thermomètre').slice(0, 40), show: shown < SENSOR_MAX_SHOWN };
+      added = true;
+    }
+  }
+  if (added) store.set('thermo', state.thermo);
+  store.set('sensorReadings', sensorReadings);
+  fbx.dataAt = Number(data && data.at) || 0;
+}
+
+// Answers from the Android app: {op: 'pair'|'publish'|'read', ok, error, ...}.
+function onFreebox(r) {
+  if (!r) return;
+  if (r.op === 'pair') {
+    if (r.pending) { fbx.pairing = true; fbx.pairError = ''; }
+    else {
+      fbx.pairing = false;
+      fbx.pairError = r.ok ? '' : r.error;
+      if (r.ok) { fbx.explorer = !!r.explorer; fbx.nextPublish = 0; fbx.nextRead = 0; }
+    }
+  } else if (r.op === 'publish') {
+    fbx.busy.publish = false;
+    fbx.publishError = r.ok ? '' : r.error;
+    if (r.ok) fbx.lastPublish = Date.now();
+    else fbx.nextPublish = Date.now() + FBX_RETRY_MS;
+    if (r.error === 'insufficient_rights') fbx.explorer = false;
+  } else if (r.op === 'read') {
+    fbx.busy.read = false;
+    fbx.readError = r.ok ? '' : r.error;
+    if (r.ok) {
+      fbx.lastRead = Date.now();
+      try { mergeFreeboxReadings(JSON.parse(r.data)); } catch { fbx.readError = 'bad_data'; }
+      renderSensors();
+    } else if (!/not_found/.test(r.error)) fbx.nextRead = Date.now() + FBX_RETRY_MS;
+    if (r.error === 'insufficient_rights') fbx.explorer = false;
+  }
+  if (!$('#settings').hidden) renderFreeboxSettings();
+}
+
+function freeboxErrorText(code) {
+  if (!code) return '';
+  if (/not_found/.test(code)) return 'Aucune mesure sur la Freebox pour l\'instant : sur le téléphone près du thermomètre, choisissez la source « Thermomètre externe » et associez la Freebox (appli ouverte).';
+  return {
+    not_home: 'Freebox introuvable : il faut être à la maison, connecté au Wi-Fi de la Freebox.',
+    denied: 'Demande refusée sur la Freebox.',
+    timeout: 'Pas de réponse sur la Freebox à temps : réessayez.',
+    new_apps_denied: 'La Freebox refuse les nouvelles applications : autorisez-les dans Freebox OS (Paramètres de la Freebox → Gestion des accès).',
+    apps_denied: 'L\'accès des applications est désactivé dans Freebox OS (Paramètres de la Freebox → Gestion des accès).',
+    unreachable: 'Freebox injoignable. Hors de la maison, il faut activer l\'accès à distance dans Freebox OS (Paramètres de la Freebox → Accès à distance).',
+    insufficient_rights: 'Accès aux fichiers refusé : Freebox OS → Paramètres de la Freebox → Gestion des accès → Applications → Horloge Météo → cocher « Accès au gestionnaire de fichiers ».',
+    no_disk: 'Aucun disque sur la Freebox : branchez une clé USB ou un disque dur sur la Freebox.',
+    invalid_token: 'L\'accès a été retiré sur la Freebox : dissociez puis associez de nouveau.',
+    not_paired: 'Freebox pas encore associée.',
+    ratelimited: 'Trop d\'erreurs : la Freebox bloque les essais quelques minutes.',
+    bad_data: 'Le fichier de la Freebox est illisible.',
+  }[code] || `Erreur Freebox : ${code}`;
+}
+
+function renderFreeboxSettings() {
+  const block = $('#fbx-block');
+  const supported = freeboxSupported() && sensorsSupported() && state.thermo.on;
+  block.hidden = !supported;
+  $('#thermo-source').closest('.row').hidden = !supported;
+  if (!supported) return;
+  document.querySelectorAll('#thermo-source button').forEach((b) => b.classList.toggle('on', b.dataset.source === state.thermo.source));
+  const info = freeboxInfo();
+  const t = state.thermo;
+  const hhmm = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  let status;
+  if (fbx.pairing) status = 'Acceptez la demande « Horloge Météo » sur l\'écran de la Freebox (vous avez 3 minutes)…';
+  else if (fbx.pairError) status = freeboxErrorText(fbx.pairError);
+  else if (!info.paired) status = (t.source === 'freebox' ? 'Pour lire les données de la Freebox, associez-la : ' : 'Pour enregistrer les mesures sur la Freebox, associez-la : ')
+    + 'à la maison, connecté au Wi-Fi de la Freebox, touchez « Associer à la Freebox » puis acceptez sur l\'écran de la Freebox.';
+  else {
+    status = `Associée à ${info.name || 'la Freebox'}.`;
+    if (!info.remote) status += ' Accès à distance non activé : la lecture ne fonctionnera qu\'à la maison.';
+    const shownBelow = [fbx.publishError, fbx.readError].includes('insufficient_rights');
+    if (fbx.explorer === false && !shownBelow) status += ' ' + freeboxErrorText('insufficient_rights');
+  }
+  $('#fbx-status').textContent = status;
+  const pair = $('#fbx-pair');
+  pair.textContent = info.paired ? 'Dissocier la Freebox' : 'Associer à la Freebox';
+  pair.disabled = fbx.pairing;
+  const lines = [];
+  if (info.paired && t.source === 'ble') {
+    if (fbx.publishError) lines.push('Enregistrement : ' + freeboxErrorText(fbx.publishError));
+    else lines.push(fbx.lastPublish ? `Mesures enregistrées sur la Freebox à ${hhmm(fbx.lastPublish)} (toutes les 5 minutes).` : 'Mesures enregistrées sur la Freebox dès qu\'un thermomètre répond.');
+  }
+  if (info.paired && t.source === 'freebox') {
+    if (fbx.readError) lines.push('Lecture : ' + freeboxErrorText(fbx.readError));
+    else if (fbx.lastRead) lines.push(`Lu sur la Freebox à ${hhmm(fbx.lastRead)}${fbx.dataAt ? ` (mesures de ${hhmm(fbx.dataAt)})` : ''}, toutes les 5 minutes.`);
+    else lines.push('Lecture sur la Freebox…');
+  }
+  $('#fbx-info').textContent = lines.join(' ');
+  $('#fbx-info').hidden = !lines.length;
 }
 
 function formatTemp(t) {
@@ -764,7 +941,7 @@ function formatTemp(t) {
 // Recent reading of the sensor chosen as main temperature, or null (then the weather site is used).
 function mainSensorReading() {
   const id = state.thermo.main;
-  if (!id || !state.thermo.sensors[id] || !sensorsUsable()) return null;
+  if (!id || !state.thermo.sensors[id] || !sensorsShown()) return null;
   const r = sensorReadings[id];
   return r && Date.now() - r.at < SENSOR_MAX_AGE_MS ? r : null;
 }
@@ -783,7 +960,7 @@ function renderMainTemp() {
 function renderSensors() {
   renderMainTemp();
   const el = $('#sensors');
-  if (!sensorsUsable()) { el.hidden = true; return; }
+  if (!sensorsShown()) { el.hidden = true; return; }
   const now = Date.now();
   const mainId = mainSensorReading() ? state.thermo.main : '';
   const rows = Object.entries(state.thermo.sensors)
@@ -805,6 +982,15 @@ function renderSensors() {
       row.append(name, temp, hum);
       return row;
     });
+  // Readings that came from the other phone through the Freebox: said once, under the rows.
+  const shownIds = Object.entries(state.thermo.sensors)
+    .filter(([id, s]) => s.show && sensorReadings[id] && now - sensorReadings[id].at < SENSOR_MAX_AGE_MS).map(([id]) => id);
+  if (shownIds.some((id) => sensorReadings[id].remote)) {
+    const via = document.createElement('div');
+    via.className = 'via';
+    via.textContent = 'via la Freebox';
+    rows.push(via);
+  }
   el.replaceChildren(...rows);
   el.hidden = rows.length === 0;
 }
@@ -817,7 +1003,7 @@ function renderSensorSettings() {
   $('#thermo-on').checked = t.on;
   const known = Object.keys(t.sensors);
   let status = '';
-  if (t.on) {
+  if (t.on && !freeboxReadOn()) {
     if (!NATIVE.hasSensorPermission()) status = 'Autorisez « Appareils à proximité » : Paramètres → Applis → Horloge Météo → Autorisations.';
     else if (!NATIVE.isBluetoothOn()) status = 'Activez le Bluetooth du téléphone pour lire les thermomètres.';
     else if (sensorError && sensorError !== 'bluetooth_off') status = `Erreur Bluetooth : ${sensorError}`;
@@ -826,6 +1012,7 @@ function renderSensorSettings() {
   }
   $('#thermo-status').textContent = status;
   renderMainTempSetting();
+  renderFreeboxSettings();
   const list = $('#thermo-list');
   list.hidden = !t.on;
   list.replaceChildren(...known.map((id) => {
@@ -861,7 +1048,7 @@ function renderSensorSettings() {
     const info = document.createElement('div');
     info.className = 'info';
     info.textContent = r
-      ? `${r.model} · ${formatTemp(r.temperature)} · ${r.humidity} %${r.battery != null ? ` · pile ${r.battery} %` : ''}`
+      ? `${r.model}${r.remote ? ' (via la Freebox)' : ''} · ${formatTemp(r.temperature)} · ${r.humidity} %${r.battery != null ? ` · pile ${r.battery} %` : ''}`
       : 'pas de signal récent';
     box.append(top, info);
     return box;
@@ -1242,7 +1429,7 @@ function renderDimSettings() {
 }
 
 function renderStyleButtons() {
-  document.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b.dataset.style === state.clockStyle));
+  document.querySelectorAll('.seg button[data-style]').forEach((b) => b.classList.toggle('on', b.dataset.style === state.clockStyle));
 }
 
 function wireUi() {
@@ -1280,7 +1467,7 @@ function wireUi() {
     store.set('clockSize', state.clockSize);
     applyClockSize();
   });
-  document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('.seg button[data-style]').forEach((b) => b.addEventListener('click', () => {
     state.clockStyle = b.dataset.style;
     store.set('clockStyle', state.clockStyle);
     renderStyleButtons();
@@ -1324,6 +1511,34 @@ function wireUi() {
       renderAndroidSettings();
       renderAgenda();
     });
+    window.onFreebox = onFreebox;
+    $('#fbx-pair').addEventListener('click', () => {
+      if (freeboxInfo().paired) {
+        if (!confirm('Dissocier la Freebox ? Il faudra de nouveau accepter sur la Freebox pour la réassocier.')) return;
+        NATIVE.freeboxForget();
+        Object.assign(fbx, { explorer: null, pairError: '', publishError: '', readError: '', lastPublish: 0, lastRead: 0 });
+        setTimeout(renderFreeboxSettings, 300);
+        return;
+      }
+      fbx.pairing = true;
+      fbx.pairError = '';
+      renderFreeboxSettings();
+      NATIVE.freeboxPair();
+    });
+    document.querySelectorAll('#thermo-source button').forEach((b) => b.addEventListener('click', () => {
+      if (state.thermo.source === b.dataset.source) return;
+      state.thermo.source = b.dataset.source;
+      store.set('thermo', state.thermo);
+      Object.assign(fbx, { nextRead: 0, nextPublish: 0, readError: '', publishError: '' });
+      if (freeboxReadOn()) maybeReadFromFreebox();
+      else {
+        if (!NATIVE.hasSensorPermission()) NATIVE.requestSensorPermission();
+        startSensorFastScan();
+        maybePublishToFreebox();
+      }
+      renderSensors();
+      renderSensorSettings();
+    }));
     $('#main-temp').addEventListener('change', (e) => {
       state.thermo.main = e.target.value;
       store.set('thermo', state.thermo);
@@ -1333,7 +1548,7 @@ function wireUi() {
     $('#thermo-on').addEventListener('change', (e) => {
       state.thermo.on = e.target.checked;
       store.set('thermo', state.thermo);
-      if (state.thermo.on && sensorsSupported() && !NATIVE.hasSensorPermission()) NATIVE.requestSensorPermission();
+      if (state.thermo.on && sensorsSupported() && !freeboxReadOn() && !NATIVE.hasSensorPermission()) NATIVE.requestSensorPermission();
       renderSensorSettings();
       renderSensors();
       scanSensors();
@@ -1418,7 +1633,7 @@ function init() {
   renderSensors(); // last known readings, before the first answer
   setTimeout(startSensorFastScan, 500);
   setInterval(sensorFastTick, SENSOR_FAST_EVERY_MS);
-  setInterval(() => { scanSensors(); renderSensors(); }, 60 * 1000);
+  setInterval(() => { scanSensors(); renderSensors(); maybeReadFromFreebox(); }, 60 * 1000);
 
   if (!NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
